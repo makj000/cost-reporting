@@ -15,11 +15,16 @@ from boto3.dynamodb.conditions import Key
 
 CE_REGION = "us-east-1"
 SES_REGION = "us-west-2"
+CLOUDWATCH_REGION = "us-west-2"
 BILLING_ENDPOINT = "https://billing.us-east-1.api.aws"
 SENDER = os.environ["SENDER_EMAIL"]
 RECIPIENT = os.environ["RECIPIENT_EMAIL"]
 DIGEST_TABLE_NAME = os.environ["DIGEST_TABLE_NAME"]
+GMAIL_BACKUP_FUNCTION = os.environ.get(
+    "GMAIL_BACKUP_FUNCTION", "gmail-drive-incremental-backup"
+)
 CREDIT_LOOKBACK_DAYS = 365
+GMAIL_BACKUP_LOOKBACK_DAYS = 7
 USAGE_GREEN_THRESHOLD = 10.0
 
 
@@ -133,6 +138,60 @@ def _format_credit_balance(credit_balance):
     )
 
 
+def _lambda_metric_sum(cloudwatch, metric_name, start, end):
+    response = cloudwatch.get_metric_statistics(
+        Namespace="AWS/Lambda",
+        MetricName=metric_name,
+        Dimensions=[{"Name": "FunctionName", "Value": GMAIL_BACKUP_FUNCTION}],
+        StartTime=start,
+        EndTime=end,
+        Period=3600,
+        Statistics=["Sum"],
+    )
+    return int(sum(point["Sum"] for point in response["Datapoints"]))
+
+
+def _gmail_backup_status():
+    end = datetime.datetime.now(datetime.timezone.utc)
+    start = end - datetime.timedelta(days=GMAIL_BACKUP_LOOKBACK_DAYS)
+
+    try:
+        cloudwatch = boto3.client("cloudwatch", region_name=CLOUDWATCH_REGION)
+        invocations = _lambda_metric_sum(cloudwatch, "Invocations", start, end)
+        errors = _lambda_metric_sum(cloudwatch, "Errors", start, end)
+    except (BotoCoreError, ClientError, KeyError, TypeError, ValueError) as error:
+        print(f"Gmail backup status unavailable: {type(error).__name__}: {error}")
+        return (
+            "[[red]]Gmail daily backup Lambda successfully ran in the trailing 168 hours: UNKNOWN — metrics unavailable\n"
+            "Gmail 每日备份 Lambda 在过去 168 小时内是否成功运行：未知——无法取得运行指标"
+        )
+
+    successes = max(invocations - errors, 0)
+    if invocations > 0 and errors == 0:
+        return (
+            f"[[green]]Gmail daily backup Lambda successfully ran in the trailing 168 hours: YES — "
+            f"{successes} successful execution(s) ({invocations} invocation(s), {errors} error(s))\n"
+            f"Gmail 每日备份 Lambda 在过去 168 小时内是否成功运行：是——{successes} 次成功执行"
+            f"（共调用 {invocations} 次，错误 {errors} 次）"
+        )
+
+    if successes:
+        return (
+            f"[[red]]Gmail daily backup Lambda successfully ran in the trailing 168 hours: YES — "
+            f"{successes} successful execution(s), but WARNING: {errors} error(s) also occurred "
+            f"({invocations} invocation(s) total)\n"
+            f"Gmail 每日备份 Lambda 在过去 168 小时内是否成功运行：是——{successes} 次成功执行，"
+            f"但同时需要警告：发生了 {errors} 次错误（共调用 {invocations} 次）"
+        )
+
+    return (
+        f"[[red]]Gmail daily backup Lambda successfully ran in the trailing 168 hours: NO — WARNING "
+        f"({invocations} invocation(s), {errors} error(s))\n"
+        f"Gmail 每日备份 Lambda 在过去 168 小时内是否成功运行：否——警告"
+        f"（共调用 {invocations} 次，错误 {errors} 次）"
+    )
+
+
 def lambda_handler(event, context):
     ce = boto3.client("ce", region_name=CE_REGION)
     end = datetime.date.today()
@@ -175,8 +234,9 @@ def lambda_handler(event, context):
     for project, section in digest_sections:
         body += f"\n\n--- {project} ---\n{section}\n"
 
-    if digest_sections:
-        subject = f"Weekly Summary — {end.isoformat()}: ${usage:.2f} AWS cost, {len(digest_sections)} project update(s)"
+    body += f"\n\n--- Gmail backup ---\n{_gmail_backup_status()}\n"
+    update_count = len(digest_sections) + 1
+    subject = f"Weekly Summary — {end.isoformat()}: ${usage:.2f} AWS cost, {update_count} project update(s)"
 
     ses = boto3.client("ses", region_name=SES_REGION)
     ses.send_email(
