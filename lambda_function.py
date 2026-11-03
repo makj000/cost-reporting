@@ -20,6 +20,7 @@ SENDER = os.environ["SENDER_EMAIL"]
 RECIPIENT = os.environ["RECIPIENT_EMAIL"]
 DIGEST_TABLE_NAME = os.environ["DIGEST_TABLE_NAME"]
 CREDIT_LOOKBACK_DAYS = 365
+USAGE_GREEN_THRESHOLD = 10.0
 
 
 def _collect_digest_sections(week_start):
@@ -113,8 +114,9 @@ def _render_html(body):
     return '<pre style="font-family:Menlo,Consolas,monospace;font-size:13px">' + "\n".join(lines) + "</pre>"
 
 
-def _amount_line(amount, label):
-    return f"{f'${amount:.2f}':>9}  {label}\n"
+def _amount_line(amount, label, color=None):
+    tag = f"[[{color}]]" if color else ""
+    return f"{tag}{f'${amount:.2f}':>9}  {label}\n"
 
 
 def _format_credit_balance(credit_balance):
@@ -163,7 +165,7 @@ def lambda_handler(event, context):
     subject = f"AWS weekly cost report: ${usage:.2f} usage, ${actual_charge:.2f} charged ({start.isoformat()} to {end.isoformat()})"
     body = (
         f"AWS cost for {start.isoformat()} to {end.isoformat()}:\n\n"
-        f"{_amount_line(usage, 'Usage cost (before credits)')}"
+        f"{_amount_line(usage, 'Usage cost (before credits)', 'green' if usage < USAGE_GREEN_THRESHOLD else 'red')}"
         f"{_amount_line(credit, 'Credits applied')}"
         f"{_amount_line(actual_charge, 'Actual charge (after credits)')}"
         f"{_format_credit_balance(credit_balance)}"
