@@ -104,8 +104,8 @@ def _collect_credit_balance(end):
     }
 
 
-COLOR_TAG = re.compile(r"\[\[(green|red)\]\]")
-COLOR_HEX = {"green": "#1a7f37", "red": "#cf222e"}
+COLOR_TAG = re.compile(r"\[\[(green|yellow|red)\]\]")
+COLOR_HEX = {"green": "#1a7f37", "yellow": "#9a6700", "red": "#cf222e"}
 
 
 def _render_html(body):
@@ -235,6 +235,7 @@ def lambda_handler(event, context):
         body += f"\n\n--- {project} ---\n{section}\n"
 
     body += f"\n\n--- Gmail backup ---\n{_gmail_backup_status()}\n"
+    body += "\nProject: weekly_summary\n"
     update_count = len(digest_sections) + 1
     subject = f"Weekly Summary — {end.isoformat()}: ${usage:.2f} AWS cost, {update_count} project update(s)"
 

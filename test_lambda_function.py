@@ -88,5 +88,36 @@ class GmailBackupStatusTests(unittest.TestCase):
         self.assertIn("metrics unavailable", status)
 
 
+class WeeklyDigestEmailTests(unittest.TestCase):
+    def test_yellow_warning_renders_in_html_and_plain_text(self):
+        section = "[[green]]computer-backup: SUCCEEDED\n[[yellow]]Snapshot size differs"
+
+        rendered = lambda_function._render_html(section)
+
+        self.assertIn('color:#1a7f37', rendered)
+        self.assertIn('color:#9a6700', rendered)
+        self.assertNotIn('[[yellow]]', rendered)
+        self.assertEqual(
+            lambda_function.COLOR_TAG.sub('', section),
+            'computer-backup: SUCCEEDED\nSnapshot size differs',
+        )
+
+    @patch('lambda_function._gmail_backup_status', return_value='Gmail status')
+    @patch('lambda_function._collect_digest_sections', return_value=[])
+    @patch('lambda_function._collect_credit_balance', return_value=None)
+    @patch('lambda_function.boto3.client')
+    def test_email_ends_with_project_name(self, client, credit_balance, sections, gmail_status):
+        ce = Mock()
+        ce.get_cost_and_usage.return_value = {'ResultsByTime': []}
+        ses = Mock()
+        client.side_effect = lambda service, **kwargs: ce if service == 'ce' else ses
+
+        lambda_function.lambda_handler({}, None)
+
+        body = ses.send_email.call_args.kwargs['Message']['Body']
+        self.assertTrue(body['Text']['Data'].endswith('\nProject: weekly_summary\n'))
+        self.assertTrue(body['Html']['Data'].endswith('\nProject: weekly_summary\n</pre>'))
+
+
 if __name__ == "__main__":
     unittest.main()
